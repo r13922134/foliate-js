@@ -255,8 +255,11 @@ export const makeFB2 = async (blob, loadImage) => {
                     return [href, null]
                 }
             }))
-            for (const [href, image] of images)
-                if (image) imageURLs.set(href, createURL(image))
+            for (const [href, image] of images) {
+                if (!image) continue
+                const fragment = href.trim().match(/#.*/s)?.[0] ?? ''
+                imageURLs.set(href, createURL(image) + fragment)
+            }
         }
         const book = convertFB2(doc, imageURLs, createURL)
         book.destroy = destroy
