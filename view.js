@@ -27,6 +27,26 @@ const isFBZ = ({ name, type }) =>
     type === 'application/x-zip-compressed-fb2'
     || name.endsWith('.fb2.zip') || name.endsWith('.fbz')
 
+const imageTypes = new Map([
+    ['avif', 'image/avif'], ['bmp', 'image/bmp'], ['gif', 'image/gif'],
+    ['jpeg', 'image/jpeg'], ['jpg', 'image/jpeg'], ['jxl', 'image/jxl'],
+    ['png', 'image/png'], ['svg', 'image/svg+xml'], ['webp', 'image/webp'],
+])
+
+const makeZipImageLoader = (entry, loadBlob) => {
+    const root = 'https://invalid.invalid/'
+    const base = root + entry.split('/').map(encodeURIComponent).join('/')
+    return href => {
+        href = href.trim()
+        if (/^(?:#|[/\\]{2}|[a-z][a-z0-9+.-]*:)/i.test(href)) return null
+        let path
+        try { path = decodeURIComponent(new URL(href, base).pathname.slice(1)) }
+        catch { return null }
+        const type = imageTypes.get(path.toLowerCase().match(/\.([^./]+)$/)?.[1])
+        return type ? loadBlob(path, type) : null
+    }
+}
+
 const makeZipLoader = async file => {
     const { configure, ZipReader, BlobReader, TextWriter, BlobWriter } =
         await import('./vendor/zip.js')
@@ -93,10 +113,11 @@ export const makeBook = async file => {
         }
         else if (isFBZ(file)) {
             const { makeFB2 } = await import('./fb2.js')
-            const { entries } = loader
-            const entry = entries.find(entry => entry.filename.endsWith('.fb2'))
-            const blob = await loader.loadBlob((entry ?? entries[0]).filename)
-            book = await makeFB2(blob)
+            const { entries, loadBlob } = loader
+            const entry = (entries.find(entry => entry.filename.endsWith('.fb2'))
+                ?? entries[0]).filename
+            const blob = await loadBlob(entry)
+            book = await makeFB2(blob, makeZipImageLoader(entry, loadBlob))
         }
         else {
             const { EPUB } = await import('./epub.js')

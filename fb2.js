@@ -71,8 +71,9 @@ const BODY = {
 }
 
 class FB2Converter {
-    constructor(fb2) {
+    constructor(fb2, imageURLs) {
         this.fb2 = fb2
+        this.imageURLs = imageURLs
         this.doc = document.implementation.createDocument(NS.XHTML, 'html')
         // use this instead of `getElementById` to allow images like
         // `<image l:href="#img1.jpg" id="img1.jpg" />`
@@ -82,6 +83,7 @@ class FB2Converter {
     getImageSrc(el) {
         const href = el.getAttributeNS(NS.XLINK, 'href')
         if (!href) return 'data:,'
+        if (this.imageURLs.has(href)) return this.imageURLs.get(href)
         const [, id] = href.split('#')
         if (!id) return href
         const bin = this.bins.get(id)
@@ -229,10 +231,23 @@ const template = html => `<?xml version="1.0" encoding="utf-8"?>
 // name of custom ID attribute for TOC items
 const dataID = 'data-foliate-id'
 
-export const makeFB2 = async blob => {
+export const makeFB2 = async (blob, loadImage) => {
     const book = {}
     const doc = await parseXML(blob)
-    const converter = new FB2Converter(doc)
+    const urls = []
+    const imageURLs = new Map()
+    if (loadImage) {
+        const hrefs = new Set(Array.from(doc.querySelectorAll('image'),
+            el => el.getAttributeNS(NS.XLINK, 'href')).filter(Boolean))
+        const images = await Promise.all(Array.from(hrefs,
+            async href => [href, await loadImage(href)]))
+        for (const [href, image] of images) if (image) {
+            const url = URL.createObjectURL(image)
+            imageURLs.set(href, url)
+            urls.push(url)
+        }
+    }
+    const converter = new FB2Converter(doc, imageURLs)
 
     const $ = x => doc.querySelector(x)
     const $$ = x => [...doc.querySelectorAll(x)]
@@ -284,7 +299,6 @@ export const makeFB2 = async blob => {
         }), converted]
     })
 
-    const urls = []
     const sectionData = bodyData[0][0]
         // make a separate section for each section in the first body
         .map(({ el, ids }) => {
