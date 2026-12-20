@@ -232,21 +232,43 @@ const template = html => `<?xml version="1.0" encoding="utf-8"?>
 const dataID = 'data-foliate-id'
 
 export const makeFB2 = async (blob, loadImage) => {
-    const book = {}
     const doc = await parseXML(blob)
     const urls = []
-    const imageURLs = new Map()
-    if (loadImage) {
-        const hrefs = new Set(Array.from(doc.querySelectorAll('image'),
-            el => el.getAttributeNS(NS.XLINK, 'href')).filter(Boolean))
-        const images = await Promise.all(Array.from(hrefs,
-            async href => [href, await loadImage(href)]))
-        for (const [href, image] of images) if (image) {
-            const url = URL.createObjectURL(image)
-            imageURLs.set(href, url)
-            urls.push(url)
-        }
+    const createURL = blob => {
+        const url = URL.createObjectURL(blob)
+        urls.push(url)
+        return url
     }
+    const destroy = () => {
+        for (const url of urls) URL.revokeObjectURL(url)
+        urls.length = 0
+    }
+    try {
+        const imageURLs = new Map()
+        if (loadImage) {
+            const hrefs = new Set(Array.from(doc.querySelectorAll('image'),
+                el => el.getAttributeNS(NS.XLINK, 'href')).filter(Boolean))
+            const images = await Promise.all(Array.from(hrefs, async href => {
+                try { return [href, await loadImage(href)] }
+                catch (e) {
+                    console.warn(e)
+                    return [href, null]
+                }
+            }))
+            for (const [href, image] of images)
+                if (image) imageURLs.set(href, createURL(image))
+        }
+        const book = convertFB2(doc, imageURLs, createURL)
+        book.destroy = destroy
+        return book
+    } catch (error) {
+        destroy()
+        throw error
+    }
+}
+
+const convertFB2 = (doc, imageURLs, createURL) => {
+    const book = {}
     const converter = new FB2Converter(doc, imageURLs)
 
     const $ = x => doc.querySelector(x)
@@ -320,8 +342,7 @@ export const makeFB2 = async (blob, loadImage) => {
         .map(({ ids, titles, el, linear }) => {
             const str = template(el.outerHTML)
             const blob = new Blob([str], { type: MIME.XHTML })
-            const url = URL.createObjectURL(blob)
-            urls.push(url)
+            const url = createURL(blob)
             const title = normalizeWhitespace(
                 el.querySelector('.title, .subtitle, p')?.textContent
                 ?? (el.classList.contains('title') ? el.textContent : ''))
@@ -367,8 +388,5 @@ export const makeFB2 = async (blob, loadImage) => {
     book.getTOCFragment = (doc, id) => doc.querySelector(`[${dataID}="${id}"]`)
     book.isExternal = uri => /^\w+:/i.test(uri)
 
-    book.destroy = () => {
-        for (const url of urls) URL.revokeObjectURL(url)
-    }
     return book
 }
